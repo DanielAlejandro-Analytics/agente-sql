@@ -6,16 +6,14 @@ import { join } from "node:path";
 
 export class SqlTimeoutError extends Error {}
 
-const FORBIDDEN = /\b(insert|update|delete|replace|drop|create|alter|attach|detach|pragma|vacuum|reindex|analyze|recursive|begin|commit|rollback|savepoint|release)\b/i;
+const FORBIDDEN = /\b(insert|update|delete|replace(?!\s*\()|drop|create|alter|attach|detach|pragma\w*|vacuum|reindex|analyze|recursive|begin|commit|rollback|savepoint|release)\b/i;
 
 // Devuelve null si es una sola consulta de lectura; si no, el motivo en español.
 export function checkSql(sql: string): string | null {
   // Fuera comentarios y el contenido de cadenas/identificadores entre comillas, para no confundirlos con código.
+  // En una sola pasada: así un "--" dentro de una cadena no esconde lo que viene después.
   const code = sql
-    .replace(/--[^\n]*/g, " ")
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/'(?:[^']|'')*'/g, "''")
-    .replace(/"(?:[^"]|"")*"/g, '""')
+    .replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m[0] === "'" ? "''" : m[0] === '"' ? '""' : " "))
     .trim()
     .replace(/;\s*$/, "");
   if (!code) return "La consulta está vacía.";
@@ -26,6 +24,10 @@ export function checkSql(sql: string): string | null {
   return null;
 }
 
+// Topes de tamaño: 200 filas con celdas gigantes (printf, zeroblob) llegaban a cientos de MB.
+const MAX_CELL = 1000;
+const MAX_OUTPUT = 2_000_000;
+
 // Código del proceso hijo: lee {path, sql, maxRows} por stdin y escribe {columns, rows, truncated} o {error}.
 const CHILD = `
 const { DatabaseSync } = require("node:sqlite");
@@ -33,15 +35,17 @@ let input = "";
 process.stdin.on("data", (c) => (input += c)).on("end", () => {
   const { path, sql, maxRows } = JSON.parse(input);
   try {
-    const db = new DatabaseSync(path, { readOnly: true });
+    const db = new DatabaseSync(path, { readOnly: true, limits: { length: 1000000 } });
     const stmt = db.prepare(sql);
     stmt.setReturnArrays(true);
     const columns = stmt.columns().map((c) => c.name);
     const rows = [];
     let truncated = false;
+    const cell = (v) =>
+      v instanceof Uint8Array ? "[" + v.length + " bytes]" : typeof v === "string" && v.length > ${MAX_CELL} ? v.slice(0, ${MAX_CELL}) + "…" : v;
     for (const row of stmt.iterate()) {
       if (rows.length === maxRows) { truncated = true; break; }
-      rows.push(row);
+      rows.push(row.map(cell));
     }
     process.stdout.write(JSON.stringify({ columns, rows, truncated }, (_, v) => (typeof v === "bigint" ? Number(v) : v)));
   } catch (e) {
@@ -55,14 +59,23 @@ export function runSql(sql: string, opts: { maxRows?: number; timeoutMs?: number
   const { maxRows = 200, timeoutMs = 3000 } = opts;
   const path = join(process.cwd(), "data/ventas.db");
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--no-warnings", "-e", CHILD], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--no-warnings", "-e", CHILD], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !/KEY|TOKEN|SECRET/i.test(k))) as NodeJS.ProcessEnv, // sin las claves
+    });
     let out = "";
     let err = "";
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
       reject(new SqlTimeoutError("La consulta tardó demasiado."));
     }, timeoutMs);
-    child.stdout.on("data", (c) => (out += c));
+    child.stdout.on("data", (c) => {
+      out += c;
+      if (out.length <= MAX_OUTPUT || child.killed) return;
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      reject(new Error("El resultado es demasiado grande."));
+    });
     child.stderr.on("data", (c) => (err += c));
     child.on("error", (e) => {
       clearTimeout(timer);
@@ -70,7 +83,7 @@ export function runSql(sql: string, opts: { maxRows?: number; timeoutMs?: number
     });
     child.on("close", () => {
       clearTimeout(timer);
-      if (child.killed) return; // ya se rechazó por tiempo
+      if (child.killed) return; // ya se rechazó por tiempo o por tamaño
       try {
         const data = JSON.parse(out);
         if (data.error) reject(new Error(data.error));

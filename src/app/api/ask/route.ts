@@ -40,7 +40,12 @@ export async function POST(request: Request) {
       };
       send({ type: "start", remaining });
       try {
-        const { explanation } = await ask(question.trim(), { onStep: send });
+        const { explanation } = await ask(question.trim(), {
+          onStep: (step) => {
+            if (!open) throw new AnswerError("Cancelado."); // sin visitante no se gasta más cuota
+            send(step);
+          },
+        });
         send({ type: "done", explanation });
       } catch (e) {
         send({ type: "error", error: messageFor(e) });
