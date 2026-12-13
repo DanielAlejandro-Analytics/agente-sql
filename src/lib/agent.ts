@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { generate, modelOf } from "./llm.ts";
 import { checkSql, runSql, SqlTimeoutError } from "./sql.ts";
+import type { SchemaTable } from "./usage.ts";
 
 export class AnswerError extends Error {}
 
@@ -20,11 +21,9 @@ const NOTES: Record<string, string> = {
   "vendedores.region_id": "región donde trabaja el vendedor",
 };
 
-type Table = { name: string; cols: { name: string; type: string; fk?: string }[] };
-
 // Tablas y columnas leídas de la base; las usan el prompt y el árbol del esquema en la interfaz.
-let tablesCache: Table[] | undefined;
-export function schemaTables(): Table[] {
+let tablesCache: SchemaTable[] | undefined;
+export function schemaTables(): SchemaTable[] {
   if (tablesCache) return tablesCache;
   const db = new DatabaseSync(join(process.cwd(), "data/ventas.db"), { readOnly: true });
   const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY rowid").all() as { name: string }[];
@@ -86,10 +85,16 @@ export type AskResult = {
   model: string;
 };
 
+// Avances reales del agente, para mostrarlos mientras trabaja.
+export type AskStep =
+  | { type: "sql"; sql: string }
+  | { type: "retry" }
+  | ({ type: "rows" } & Pick<AskResult, "columns" | "rows" | "total" | "truncated" | "corrected">);
+
 type Gen = (o: { provider: "gemini"; system: string; prompt: string }) => Promise<string>;
 
-export async function ask(question: string, opts: { gen?: Gen; maxRows?: number; explain?: boolean } = {}): Promise<AskResult> {
-  const { gen = generate, maxRows = 200, explain: withExplanation = true } = opts;
+export async function ask(question: string, opts: { gen?: Gen; maxRows?: number; explain?: boolean; onStep?: (s: AskStep) => void } = {}): Promise<AskResult> {
+  const { gen = generate, maxRows = 200, explain: withExplanation = true, onStep } = opts;
   const system = SYSTEM();
   let prompt = `Pregunta: ${question}`;
   let lastError = "";
@@ -104,29 +109,34 @@ export async function ask(question: string, opts: { gen?: Gen; maxRows?: number;
       wantedWrite = /^(Solo se permiten consultas SELECT|No se permite)/.test(invalid);
       lastError = invalid;
     } else {
+      onStep?.({ type: "sql", sql });
+      let result;
       try {
-        const result = await runSql(sql, { maxRows });
-        const explanation = !result.rows.length
-          ? "La consulta no devolvió resultados."
-          : withExplanation
-            ? await explain(gen, question, sql, result)
-            : "";
-        return {
-          sql,
-          columns: result.columns,
-          rows: result.rows.slice(0, SHOWN_ROWS),
-          total: result.rows.length,
-          truncated: result.truncated,
-          explanation,
-          corrected: attempt > 0,
-          model: modelOf("gemini"),
-        };
+        result = await runSql(sql, { maxRows });
       } catch (e) {
         if (e instanceof SqlTimeoutError) throw e;
         wantedWrite = false;
         lastError = (e as Error).message;
       }
+      if (result) {
+        const shown = {
+          columns: result.columns,
+          rows: result.rows.slice(0, SHOWN_ROWS),
+          total: result.rows.length,
+          truncated: result.truncated,
+          corrected: attempt > 0,
+        };
+        onStep?.({ type: "rows", ...shown });
+        // Fuera del try: si falla la explicación, el SQL ya era correcto y no hay que reescribirlo.
+        const explanation = !result.rows.length
+          ? "La consulta no devolvió resultados."
+          : withExplanation
+            ? await explain(gen, question, sql, result)
+            : "";
+        return { sql, ...shown, explanation, model: modelOf("gemini") };
+      }
     }
+    if (attempt === 0) onStep?.({ type: "retry" });
     prompt = `Pregunta: ${question}\n\nTu consulta anterior falló:\n${sql}\n\nError: ${lastError}\n\nEscribe una consulta corregida.`;
   }
   throw new AnswerError(wantedWrite ? "Solo puedo hacer consultas de lectura." : "No pude escribir una consulta válida para esa pregunta.");

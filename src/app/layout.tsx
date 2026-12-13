@@ -1,53 +1,49 @@
-import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Barlow, Barlow_Semi_Condensed, Red_Hat_Mono } from "next/font/google";
+import { MapProvider } from "@/components/map-state";
 import { Nav } from "@/components/Nav";
-import { Schema } from "@/components/Schema";
+import { SchemaMap } from "@/components/SchemaMap";
+import { schemaTables } from "@/lib/agent";
 import "./globals.css";
 
-const plexSans = IBM_Plex_Sans({ variable: "--font-plex-sans", subsets: ["latin"], weight: ["400", "500", "600"] });
-const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"], weight: ["400", "500"] });
+const barlow = Barlow({ variable: "--font-barlow", subsets: ["latin"], weight: ["400", "500", "600"] });
+const barlowSemi = Barlow_Semi_Condensed({ variable: "--font-barlow-semi", subsets: ["latin"], weight: ["600"] });
+const redHatMono = Red_Hat_Mono({ variable: "--font-red-hat-mono", subsets: ["latin"], weight: ["400", "600"] });
 
 export const metadata: Metadata = {
   title: "Agente SQL · Ventas de ejemplo",
   description: "Preguntas en español convertidas a SQL sobre una base de ventas ficticia, con evaluación medible.",
 };
 
+export const viewport: Viewport = { themeColor: "#e4ebe7" };
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="es" className={`${plexSans.variable} ${plexMono.variable} h-full antialiased`}>
-      <body className="flex min-h-full flex-col">
-        <header className="bg-head text-white">
-          <div className="flex items-center justify-between gap-4 px-4 sm:px-6">
-            <div className="py-3">
-              <a href="https://portafolio-dbarros.vercel.app" className="inline-block py-1 text-xs whitespace-nowrap text-white/70 hover:text-white">
-                ← Portafolio
-              </a>
-              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-base font-semibold sm:text-lg">
-                Agente SQL · Ventas de ejemplo
-                <span className="rounded border border-white/40 px-1.5 py-0.5 text-xs font-normal text-white/90">Datos ficticios</span>
-              </p>
-            </div>
-            <Nav />
-          </div>
-        </header>
-        <div className="flex flex-1 flex-col lg:flex-row">
-          <aside aria-labelledby="esquema" className="border-line bg-surface px-4 py-4 lg:w-64 lg:shrink-0 lg:border-r lg:py-6">
-            {/* En móvil el esquema parte plegado para que la pregunta quede arriba. */}
-            <details className="lg:hidden">
-              <summary className="cursor-pointer font-semibold">Esquema de la base</summary>
-              <div className="mt-3">
-                <Schema />
+    <html lang="es" className={`${barlow.variable} ${barlowSemi.variable} ${redHatMono.variable} antialiased`}>
+      <body>
+        <a href="#contenido" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-10 focus:rounded-lg focus:bg-sheet focus:px-4 focus:py-3">
+          Ir al contenido
+        </a>
+        <MapProvider>
+          <div className="shell">
+            <div className="min-w-0 px-4 pb-12 sm:px-8 lg:px-10 xl:px-14">
+              <div className="mx-auto max-w-[66rem]">
+                <header className="flex flex-wrap items-center justify-between gap-x-8 gap-y-1 py-4 lg:py-6">
+                  <p className="font-display text-xl font-semibold">Agente SQL</p>
+                  <Nav />
+                </header>
+                <main id="contenido" className="space-y-10 pt-4 lg:pt-6">
+                  {children}
+                </main>
               </div>
-            </details>
-            <div className="hidden lg:block">
-              <h2 id="esquema" className="mb-3 font-semibold">
-                Esquema de la base
-              </h2>
-              <Schema />
             </div>
-          </aside>
-          <main className="min-w-0 flex-1 space-y-6 px-4 py-6 sm:px-6">{children}</main>
-        </div>
+            <aside id="mapa" aria-label="Mapa de la base" className="scroll-thin bg-field px-4 py-8 text-white sm:px-8 lg:sticky lg:top-0 lg:h-dvh lg:overflow-y-auto">
+              <div className="mx-auto h-full max-w-[34rem]">
+                <SchemaMap tables={schemaTables()} />
+              </div>
+            </aside>
+          </div>
+        </MapProvider>
       </body>
     </html>
   );

@@ -1,7 +1,9 @@
-import { AnswerError, ask } from "@/lib/agent";
+import { AnswerError, ask, type AskStep } from "@/lib/agent";
 import { QuotaError } from "@/lib/llm";
 import { MAX_QUESTION, takeQuota } from "@/lib/quota";
 import { SqlTimeoutError } from "@/lib/sql";
+
+export type AskEvent = AskStep | { type: "start"; remaining: number } | { type: "done"; explanation: string } | { type: "error"; error: string };
 
 export async function POST(request: Request) {
   let question: unknown;
@@ -27,18 +29,35 @@ export async function POST(request: Request) {
     return Response.json({ error, remaining: quota.remaining }, { status: 429 });
   }
 
+  // Una línea JSON por avance: SQL, filas y explicación llegan apenas existen.
   const { remaining } = quota;
-  try {
-    return Response.json({ ...(await ask(question.trim())), remaining });
-  } catch (e) {
-    if (e instanceof AnswerError) return Response.json({ error: e.message, remaining }, { status: 422 });
-    if (e instanceof SqlTimeoutError) {
-      return Response.json({ error: "La consulta tardó demasiado. Prueba con una pregunta más acotada.", remaining }, { status: 422 });
-    }
-    if (e instanceof QuotaError) {
-      return Response.json({ error: "Se agotó la cuota gratuita del modelo por ahora. Intenta más tarde.", remaining }, { status: 503 });
-    }
-    console.error(e);
-    return Response.json({ error: "No se pudo generar la respuesta.", remaining }, { status: 500 });
-  }
+  const encoder = new TextEncoder();
+  let open = true;
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: AskEvent) => {
+        if (open) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      };
+      send({ type: "start", remaining });
+      try {
+        const { explanation } = await ask(question.trim(), { onStep: send });
+        send({ type: "done", explanation });
+      } catch (e) {
+        send({ type: "error", error: messageFor(e) });
+      }
+      if (open) controller.close();
+    },
+    cancel() {
+      open = false;
+    },
+  });
+  return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+}
+
+function messageFor(e: unknown): string {
+  if (e instanceof AnswerError) return e.message;
+  if (e instanceof SqlTimeoutError) return "La consulta tardó demasiado. Prueba con una pregunta más acotada.";
+  if (e instanceof QuotaError) return "Se agotó la cuota gratuita del modelo por ahora. Intenta más tarde.";
+  console.error(e);
+  return "No se pudo generar la respuesta.";
 }

@@ -91,3 +91,10 @@ test("muchas filas: muestra 50 de 200", async () => {
   assert.equal(r.total, 200);
   assert.equal(r.truncated, true);
 });
+
+test("onStep avisa el SQL y las filas antes de la explicación, y el reintento", async () => {
+  const { gen } = fake("SELECT nada FROM regiones", "SELECT COUNT(*) AS n FROM regiones", "Hay 16 regiones.");
+  const steps: string[] = [];
+  await ask("¿Cuántas regiones hay?", { gen, onStep: (s) => steps.push(s.type) });
+  assert.deepEqual(steps, ["sql", "retry", "sql", "rows"]);
+});

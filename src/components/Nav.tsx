@@ -5,28 +5,23 @@ import { usePathname } from "next/navigation";
 
 const LINKS = [
   { href: "/", label: "Preguntar" },
-  { href: "/resultados", label: "Resultados del eval" },
+  { href: "/resultados", label: "Evaluación" },
 ] as const;
+
+const base = "inline-flex min-h-11 items-center underline-offset-8 decoration-2 hover:underline";
 
 export function Nav() {
   const path = usePathname();
   return (
-    <nav aria-label="Secciones" className="flex gap-1 self-stretch">
-      {LINKS.map(({ href, label }) => {
-        const active = path === href;
-        return (
-          <Link
-            key={href}
-            href={href}
-            aria-current={active ? "page" : undefined}
-            className={`flex items-center border-b-2 px-2 text-sm sm:px-3 ${
-              active ? "border-white text-white" : "border-transparent text-white/70 hover:text-white"
-            }`}
-          >
-            {label}
-          </Link>
-        );
-      })}
+    <nav aria-label="Secciones" className="flex gap-5 sm:gap-7">
+      {LINKS.map(({ href, label }) => (
+        <Link key={href} href={href} aria-current={path === href ? "page" : undefined} className={`${base} aria-[current=page]:font-semibold aria-[current=page]:underline`}>
+          {label}
+        </Link>
+      ))}
+      <a href="https://portafolio-dbarros.vercel.app" className={`${base} text-muted`}>
+        Portafolio
+      </a>
     </nav>
   );
 }

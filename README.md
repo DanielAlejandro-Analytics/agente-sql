@@ -14,6 +14,8 @@ Escribes una pregunta en español sobre las ventas de una distribuidora y el age
 4. Si falla, el error vuelve al modelo una vez para que corrija.
 5. Otra llamada explica el resultado a partir de las primeras filas.
 
+La página recibe cada paso apenas ocurre (una línea JSON por avance) y marca en un mapa las tablas, columnas y uniones que usa el SQL. Las preguntas sugeridas muestran respuestas guardadas de la evaluación, así que no gastan cuota.
+
 El demo admite 5 preguntas por visitante al día y un tope global, porque usa la cuota gratuita de Gemini.
 
 ## Evaluación
